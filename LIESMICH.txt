@@ -1,0 +1,10 @@
+Monatsblick, Version 1
+
+Am Mac ausprobieren:
+1. Terminal öffnen und in diesen Ordner wechseln.
+2. python3 -m http.server 8000 --bind 127.0.0.1
+3. Im Browser http://localhost:8000 öffnen.
+
+Wichtig: Der Browser speichert Daten pro Adresse. Was du unter localhost einliest,
+erscheint nicht von selbst unter der späteren festen Adresse. Dafür gibt es das Backup.
+Für neue Versionen in sw.js die Zahl bei VERSION erhöhen.
