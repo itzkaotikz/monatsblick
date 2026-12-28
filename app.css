@@ -123,3 +123,4 @@ select.in{appearance:auto}.f{display:grid;gap:6px;margin-top:14px}.f span{font-s
 .df li{grid-template-columns:104px minmax(0,1fr) 76px}
 .main{display:inline-block}.full{width:100%}.pal{display:grid;gap:4px}
 #toast span{overflow-wrap:anywhere;max-height:4.5em;overflow:hidden}#toast button{flex:none}
+dialog{max-height:92vh;overflow:auto;outline:0}.lie{display:grid;gap:14px;margin-top:12px}.lie li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px}.lie b{font-weight:600}.lie i{grid-column:1/-1;height:10px;border-radius:5px}.lie+p{margin-top:12px}

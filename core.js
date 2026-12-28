@@ -3,7 +3,7 @@ const Core = (() => {
   const CATS = {
     wohnen: 'Wohnen', lebensmittel: 'Lebensmittel', essen: 'Essen gehen', mobil: 'Unterwegs', shopping: 'Shopping',
     freizeit: 'Freizeit', reisen: 'Reisen', gesund: 'Gesundheit', vers: 'Versicherung', abos: 'Abos', sonst: 'Sonstiges',
-    inv: 'Investiert', inc: 'Einkommen', um: 'Umbuchung'
+    inv: 'Investiert', tg: 'Tagesgeld', inc: 'Einkommen', um: 'Umbuchung'
   };
   const KON = Object.keys(CATS).slice(0, 11);
   const ACCOUNTS = ['Sparkasse', 'C24', 'Trade Republic', 'Scalable', 'Bison', 'PayPal', 'Kreditkarte'];
@@ -117,13 +117,13 @@ const Core = (() => {
       if (/\bbuy\b|\bsell\b|\bkauf|verkauf|sparplan|savings.?plan/.test(all)) return { c: 'inv' };
       if (/einzahlung|auszahlung|deposit|withdrawal|überweisung|transfer|inbound|outbound/.test(all)) return { c: 'um' };
     }
-    if (/scalable\s+(tg|tagesgeld)/.test(all)) return { c: 'um' };
+    if (/scalable\s+(tg|tagesgeld)/.test(all)) return { c: 'tg' };
     if (/^top-up [0-9a-f]{4}\b/i.test(p) && k !== 'Trade Republic') return { c: 'um', to: 'Trade Republic' };
     if (/etf.?sparplan|broker sparplan/.test(all)) return { c: 'inv' };
     if (/paypal/i.test(n) && a < 0) return { c: 'essen' };
     const to = targetOf(`${n} ${p}`);
     // Scalable: Sparpläne sind Investment, alles andere geht aufs Tagesgeld oder kommt von dort.
-    if (to === 'Scalable' && k !== to) return { c: /sparplan/.test(all) ? 'inv' : 'um' };
+    if (to === 'Scalable' && k !== to) return { c: /sparplan/.test(all) ? 'inv' : 'tg' };
     if (to && to !== k) return { c: 'um', to };
     if (/kreditkartenabrechnung|umbuchung|übertrag/.test(all)) return { c: 'um' };
     if (a > 0 && /lohn|gehalt|bezüge|bezuege|salary|entgelt/.test(all)) return { c: 'inc' };
@@ -165,14 +165,15 @@ const Core = (() => {
   const eff = (t, accs) => t.c === 'um' ? (DEPOTS.includes(t.to) && !accs.has(t.to) ? 'inv' : 'um') : t.c || (t.a > 0 ? 'inc' : 'sonst');
 
   function sum(txs, month, accs) {
-    const o = {}; let inc = 0, inv = 0, kon = 0;
+    const o = {}; let inc = 0, inv = 0, tg = 0, kon = 0;
     for (const t of txs) {
       if (!t.d.startsWith(month)) continue;
       const c = eff(t, accs);
       if (c === 'um') continue;
-      if (c === 'inc') inc += t.a; else if (c === 'inv') inv -= t.a; else { kon -= t.a; o[c] = (o[c] || 0) - t.a; }
+      if (c === 'inc') inc += t.a; else if (c === 'inv') inv -= t.a; else if (c === 'tg') tg -= t.a; else { kon -= t.a; o[c] = (o[c] || 0) - t.a; }
     }
-    return { o, inc, inv, kon, sav: inc - inv - kon };
+    // put: alles Zurückgelegte, sav: davon auf den Konten geblieben (kann negativ sein)
+    return { o, inc, inv, tg, kon, put: inc - kon, sav: inc - inv - tg - kon };
   }
 
   function months(txs, from) {
@@ -186,13 +187,22 @@ const Core = (() => {
   // Wiederkehrend: in mindestens zwei Monaten genau einmal, Betrag höchstens 15 % verschieden.
   function recurring(txs) {
     const g = {};
-    for (const t of txs) if (t.a < 0 && !['um', 'inv'].includes(t.c)) (g[t.n.toLowerCase()] ||= []).push(t);
+    for (const t of txs) if (t.a < 0 && !['um', 'inv', 'tg'].includes(t.c)) (g[t.n.toLowerCase()] ||= []).push(t);
     return Object.values(g).filter(l => {
       const ms = l.map(t => t.d.slice(0, 7)), v = l.map(t => -t.a);
       return l.length >= 2 && new Set(ms).size === l.length && Math.max(...v) <= Math.min(...v) * 1.15;
     }).map(l => l.sort((a, b) => a.d < b.d ? 1 : -1)[0]);
   }
 
-  return { CATS, KON, ACCOUNTS, DEPOTS, decode, parseCSV, toDate, toCents, detect, sign, build, classify, merge, have, eff, sum, months, recurring, nice };
+  // Bringt ältere Datenbestände und Backups auf den aktuellen Stand.
+  function migrate(s) {
+    if ((s.v || 1) < 2) for (const t of s.txs) if (t.c === 'um' && !t.u && /scalable/i.test(`${t.n} ${t.p} ${t.to || ''}`)) { t.c = /sparplan/i.test(`${t.n} ${t.p}`) ? 'inv' : 'tg'; delete t.to; }
+    return { names: {}, ...s, v: 2 };
+  }
+
+  // Eigener Name: erst für genau diesen Betrag, sonst für den Händler, sonst wie im Auszug.
+  const nameOf = (t, names) => { const k = t.n.toLowerCase(); return names[`${k}|${t.a}`] || names[k] || t.n; };
+
+  return { migrate, nameOf, CATS, KON, ACCOUNTS, DEPOTS, decode, parseCSV, toDate, toCents, detect, sign, build, classify, merge, have, eff, sum, months, recurring, nice };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
