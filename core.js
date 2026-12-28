@@ -2,10 +2,10 @@
 const Core = (() => {
   const CATS = {
     wohnen: 'Wohnen', lebensmittel: 'Lebensmittel', essen: 'Essen gehen', mobil: 'Unterwegs', shopping: 'Shopping',
-    freizeit: 'Freizeit', gesund: 'Gesundheit', vers: 'Versicherung', abos: 'Abos', sonst: 'Sonstiges',
+    freizeit: 'Freizeit', reisen: 'Reisen', gesund: 'Gesundheit', vers: 'Versicherung', abos: 'Abos', sonst: 'Sonstiges',
     inv: 'Investiert', inc: 'Einkommen', um: 'Umbuchung'
   };
-  const KON = Object.keys(CATS).slice(0, 10);
+  const KON = Object.keys(CATS).slice(0, 11);
   const ACCOUNTS = ['Sparkasse', 'C24', 'Trade Republic', 'Scalable', 'Bison', 'PayPal', 'Kreditkarte'];
   const DEPOTS = ['Trade Republic', 'Scalable', 'Bison'];
 
@@ -65,7 +65,8 @@ const Core = (() => {
     name: [/beg(ue|ü)nstigt|zahlungspflicht/i, /zahlungsempf|empf(ä|ae)nger|gegenpartei|auftraggeber|counterparty|payee|händler|merchant/i, /^name$/i, /^(beschreibung|description|titel)$/i],
     purpose: [/verwendungszweck/i, /beschreibung|description|reference|referenz|zweck/i],
     type: [/^buchungstext$/i, /^(transaktions)?typ$|^type$|transaktionsart/i],
-    status: [/^info$/i, /^status$/i]
+    status: [/^info$/i, /^status$/i],
+    own: [/^monatsblick-kategorie$/i], acc: [/^monatsblick-konto$/i]
   };
   const sign = h => h.map(x => x.toLowerCase()).join('|');
   function detect(rows, saved = {}) {
@@ -78,7 +79,7 @@ const Core = (() => {
         if (j >= 0) { map[k] = j; used.add(j); break; }
       }
       if (map.date != null && map.amount != null) {
-        const guess = h.some(x => /glaeubiger|gläubiger/i.test(x)) && h.some(x => /auftragskonto/i.test(x)) ? 'Sparkasse' : null;
+        const guess = h.some(x => /glaeubiger|gläubiger/i.test(x)) && h.some(x => /auftragskonto/i.test(x)) ? 'Sparkasse' : map.own != null && map.acc != null ? 'Mehrere Konten' : null;
         return { row: i, header: h, map, guess, complete: map.name != null };
       }
     }
@@ -102,7 +103,8 @@ const Core = (() => {
     ['essen', /lieferando|wolt|uber ?eats|restaurant|pizz|burger|mcdonald|subway|starbucks|\bcafe\b|\bcafé\b|kantine|ramen|sushi|döner|doener|imbiss|lieferdienst|\bbar\b/],
     ['mobil', /deutsche bahn|db vertrieb|\bbvg\b|\bmvg\b|\bhvv\b|\bkvb\b|\bvvs\b|\brmv\b|uber|bolt|freenow|taxi|tier mobility|shell|aral|\besso\b|\bjet\b|tankstelle|flixbus|monatsticket|sixt|miles/],
     ['gesund', /apotheke|arzt|praxis|zahn|klinik|\bdm\b|dm-drogerie|rossmann|drogerie/],
-    ['freizeit', /kino|theater|konzert|eventim|ticketmaster|steam|booking\.com|airbnb|hotel/],
+    ['reisen', /booking\.com|airbnb|hotel|hostel|lufthansa|ryanair|easyjet|eurowings|wizz air/],
+    ['freizeit', /kino|theater|konzert|eventim|ticketmaster|steam/],
     ['shopping', /amazon|zalando|ebay|h&m|\bzara\b|ikea|mediamarkt|media markt|saturn|\botto\b|decathlon|about you|vinted|uniqlo|onlinehändler/]
   ];
   const targetOf = s => /trade ?republic/i.test(s) ? 'Trade Republic' : /scalable|baader bank/i.test(s) ? 'Scalable' : /\bbison\b|euwax/i.test(s) ? 'Bison' : /\bc24\b/i.test(s) ? 'C24' : null;
@@ -115,6 +117,10 @@ const Core = (() => {
       if (/\bbuy\b|\bsell\b|\bkauf|verkauf|sparplan|savings.?plan/.test(all)) return { c: 'inv' };
       if (/einzahlung|auszahlung|deposit|withdrawal|überweisung|transfer|inbound|outbound/.test(all)) return { c: 'um' };
     }
+    if (/scalable\s+(tg|tagesgeld)/.test(all)) return { c: 'um' };
+    if (/^top-up [0-9a-f]{4}\b/i.test(p) && k !== 'Trade Republic') return { c: 'um', to: 'Trade Republic' };
+    if (/etf.?sparplan|broker sparplan/.test(all)) return { c: 'inv' };
+    if (/paypal/i.test(n) && a < 0) return { c: 'essen' };
     const to = targetOf(`${n} ${p}`);
     if (to && to !== k) return { c: 'um', to };
     if (/kreditkartenabrechnung|umbuchung|übertrag/.test(all)) return { c: 'um' };
@@ -135,17 +141,20 @@ const Core = (() => {
       if (!d || a === null) { bad++; continue; }
       if (!a) continue;
       const p = g('purpose').replace(/\s+/g, ' ').slice(0, 160), n = nice(g('name'), p), y = g('type');
-      const base = [account, d, a, n.toLowerCase(), p.toLowerCase()].join('|');
+      const cat = map.own != null && map.acc != null ? Object.keys(CATS).find(c => CATS[c] === g('own')) : null, k = cat ? g('acc') : account;
+      const base = [k, d, a, n.toLowerCase(), p.toLowerCase()].join('|');
       seen[base] = (seen[base] || 0) + 1;
-      txs.push({ id: base + '|' + seen[base], d, a, n, p, y, k: account, ...classify({ n, p, y, a, k: account }, rules) });
+      txs.push({ id: base + '|' + seen[base], d, a, n, p, y, k, ...(cat ? { c: cat, x: 1 } : classify({ n, p, y, a, k }, rules)) });
     }
     return { txs, bad, pending };
   }
 
   // Gleiche Buchung wird nur einmal übernommen, bei Konflikt gewinnt die zuletzt bearbeitete.
   function merge(old, add) {
-    const m = new Map(old.map(t => [t.id, t])); let fresh = 0;
-    for (const t of add) { const o = m.get(t.id); if (!o) { m.set(t.id, t); fresh++; } else if ((t.u || 0) > (o.u || 0)) m.set(t.id, t); }
+    const m = new Map(old.map(t => [t.id, t])), key = t => [t.k, t.d, t.a].join('|'), ready = {}; let fresh = 0;
+    // Vorbereitete Buchungen (x) decken dieselbe Buchung aus einem späteren Bankexport ab.
+    for (const t of old) if (t.x) ready[key(t)] = (ready[key(t)] || 0) + 1;
+    for (const t of add) { const o = m.get(t.id); if (!o && !t.x && ready[key(t)] > 0) { ready[key(t)]--; continue; } if (!o) { m.set(t.id, t); fresh++; } else if ((t.u || 0) > (o.u || 0)) m.set(t.id, t); }
     return { txs: [...m.values()], fresh, dup: add.length - fresh };
   }
 
