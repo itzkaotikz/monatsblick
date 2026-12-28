@@ -31,7 +31,7 @@ const live = () => V;
 const cur = () => P.find(p => p.id === m);
 function calc() { ({ V, accs } = Stats.view(S)); P = Stats.periods(V, S.from, S.mode, today()); if (!cur()) m = best(); }
 // Ein gerade erst begonnener Monat sagt wenig, dann startet die Ansicht mit dem letzten vollständigen.
-function best() { const l = P[P.length - 1], c = Stats.complete(P).pop(), end = V.reduce((a, t) => t.d > a ? t.d : a, ''); return l && c && l.running && Stats.day(end) - Stats.day(l.from) < 14 ? c.id : l?.id || null; }
+function best() { const l = P.filter(p => !p.ahead).pop() || P[P.length - 1], c = Stats.complete(P).pop(), end = V.reduce((a, t) => t.d > a ? t.d : a, ''); return l && c && l.running && Stats.day(end) - Stats.day(l.from) < 14 ? c.id : l?.id || null; }
 
 async function save() {
   calc(); S.saved = Date.now();

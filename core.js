@@ -197,7 +197,7 @@ const Core = (() => {
   // Bringt ältere Datenbestände und Backups auf den aktuellen Stand.
   function migrate(s) {
     if ((s.v || 1) < 3) for (const t of s.txs) if (t.c === 'um' && !t.u && /scalable/i.test(`${t.n} ${t.p} ${t.to || ''}`)) { t.c = /sparplan/i.test(`${t.n} ${t.p}`) ? 'inv' : 'tg'; delete t.to; }
-    return { names: {}, kinds: {}, per: {}, cut: [], budgets: {}, con: {}, tags: [], pots: [], worth: {}, views: [], plans: [], mode: 'pay', ...s, v: 3 };
+    return { names: {}, kinds: {}, per: {}, cut: [], budgets: {}, con: {}, tags: [], pots: [], worth: {}, views: [], plans: [], ...s, mode: s.mode === 'cal' ? 'cal' : 'my', v: 4 };
   }
 
   // Eigener Name: erst für genau diesen Betrag, sonst für den Händler, sonst wie im Auszug.

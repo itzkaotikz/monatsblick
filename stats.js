@@ -13,9 +13,9 @@ const Stats = (() => {
     const accs = Core.have(S.txs), kinds = S.kinds || {};
     const V = S.txs.filter(t => t.d.slice(0, 7) >= S.from).map(t => ({ ...t, o: t.n, n: Core.nameOf(t, S.names || {}), e: Core.eff(t, accs), b: (t.p || '').match(/(\d{4}-\d\d-\d\d)T\d\d/)?.[1] || t.d }));
     const g = {}; V.forEach(t => { if (t.a < 0 && KON.includes(t.e)) (g[t.n.toLowerCase()] ||= []).push(t); });
-    const steady = new Set(Object.entries(g).filter(([, l]) => { const ms = new Set(l.map(t => t.d.slice(0, 7))), v = l.map(t => -t.a); return l.length >= 3 && ms.size === l.length && Math.max(...v) <= Math.min(...v) * 1.15; }).map(x => x[0]));
+    const steady = new Set(Object.entries(g).filter(([, l]) => { const ms = new Set(l.map(t => t.d.slice(0, 7))), v = l.map(t => -t.a); let ds = l.map(t => +t.d.slice(8)); if (ds.some(d => d >= 25)) ds = ds.map(d => d <= 6 ? d + 30 : d); return l.length >= 3 && ms.size >= l.length - 1 && Math.max(...v) <= Math.min(...v) * 1.15 && Math.max(...ds) - Math.min(...ds) <= 7; }).map(x => x[0]));
     V.forEach(t => { t.kd = !KON.includes(t.e) ? '' : t.kd || kinds[t.o.toLowerCase()] || (t.tag || t.e === 'reisen' ? 'once' : FIX.includes(t.e) || steady.has(t.n.toLowerCase()) ? 'fix' : 'var'); });
-    return { V, accs };
+    assignMonths(V, S.con); return { V, accs };
   }
 
   function sum(l) {
@@ -28,33 +28,40 @@ const Stats = (() => {
     r.put = r.inc - r.kon; r.sav = r.put - r.inv - r.tg; return r;
   }
 
-  // Zeiträume: Kalendermonate oder von Gehalt zu Gehalt.
+  // "Mein Monat": Jede Buchung bekommt den Monat, für den sie gedacht ist (mo).
+  // Gehalt vom Monatsende und danach Gespartes zählen für den Folgemonat, Verträge genau einmal je Monat, alles andere nach Datum.
+  const isPay = t => t.a > 0 && t.e === 'inc' && /gehalt|lohn|salary|bezüge|bezuege|entgelt/i.test(`${t.n} ${t.o} ${t.p || ''} ${t.y || ''}`);
+  const shift = (k, n) => addMonth(k + '-01', n).slice(0, 7);
+  // Fälligkeitsmonat einer Reihe: Rutscht der 30. auf den 1., gehört die Abbuchung noch zum alten Monat.
+  function dueMonths(l) {
+    const ds = l.map(t => +t.d.slice(8)), wrap = ds.some(d => d >= 25), u = ds.map(d => wrap && d <= 6 ? d + 30 : d).sort((a, b) => a - b), mid = u[Math.floor((u.length - 1) / 2)], early = mid > 31, usual = early ? mid - 30 : mid;
+    return l.map(t => { const k = t.d.slice(0, 7), d = +t.d.slice(8); return usual >= 25 && d <= 6 ? shift(k, -1) : usual <= 6 && d >= 25 ? shift(k, 1) : k; });
+  }
+  function assignMonths(V, con = {}) {
+    const pays = V.filter(isPay), mx = Math.max(0, ...pays.map(t => t.a)), main = pays.filter(t => t.a >= mx * .4 && +t.d.slice(8) >= 16), first = {};
+    main.forEach(t => { const k = t.d.slice(0, 7); if (!first[k] || t.d < first[k]) first[k] = t.d; });
+    const after = t => first[t.d.slice(0, 7)] && t.d >= first[t.d.slice(0, 7)];
+    V.forEach(t => { t.ma = t.d.slice(0, 7); }); main.forEach(t => { t.ma = shift(t.ma, 1); });
+    V.filter(t => ['tg', 'inv'].includes(t.e) && after(t)).forEach(t => { t.ma = shift(t.ma, 1); });
+    const once = g => new Set(g.l.map(t => t.d.slice(0, 7))).size >= g.n - 1 && g.n > 1;
+    // Regelmäßige Sparpläne einheitlich behandeln, auch wenn das Gehalt einmal einen Tag später kommt.
+    for (const g of group(V.filter(t => t.e === 'inv' && t.a < 0), t => t.n.toLowerCase())) if (once(g)) { const due = dueMonths(g.l), late = g.l.filter((t, i) => after(t) || due[i] < t.d.slice(0, 7)).length * 2 >= g.n; g.l.forEach((t, i) => { t.ma = late ? shift(due[i], 1) : due[i]; }); }
+    for (const g of group(V.filter(t => t.kd === 'fix' && t.a < 0), t => t.n.toLowerCase())) { const due = once(g) ? dueMonths(g.l) : g.l.map(t => t.d.slice(0, 7)), n = con[g.k]?.nx ? 1 : 0; g.l.forEach((t, i) => { t.ma = n ? shift(due[i], n) : due[i]; }); }
+    V.forEach(t => { t.mo = t.mz || t.ma; });
+  }
+
   function periods(V, from, mode, today) {
     if (!V.length) return [];
-    const ds = V.map(t => t.d).sort(), end = ds[ds.length - 1];
-    if (mode === 'pay') {
-      const pay = V.filter(t => t.a > 0 && t.e === 'inc' && /gehalt|lohn|salary|bezüge|bezuege|entgelt/i.test(`${t.n} ${t.o} ${t.p || ''} ${t.y || ''}`)).sort((a, b) => a.d < b.d ? -1 : 1);
-      const mx = Math.max(0, ...pay.map(t => t.a)), st = [];
-      for (const t of pay) {
-        if (t.a < mx * .4) continue;
-        if (st.length && day(t.d) - day(st[st.length - 1]) < 20) continue;
-        while (st.length && day(t.d) - day(st[st.length - 1]) > 45) st.push(addMonth(st[st.length - 1], 1)); // Monat ohne erkanntes Gehalt
-        if (!st.length || st[st.length - 1] < t.d) st.push(t.d);
-      }
-      if (st.length) {
-        const out = st.map((d, i) => { const to = st[i + 1] || null, m = MON[+d.slice(5, 7) - 1]; return { id: 'p' + d, from: d, to, name: `Gehalt ${m}`, tick: m.slice(0, 3), range: to ? `${short(d)} bis ${short(iso(day(to) - 1))}` : `ab ${short(d)}, läuft`, running: !to }; });
-        if (ds[0] < st[0]) out.unshift({ id: 'p0', from: ds[0], to: st[0], name: 'Vor dem ersten Gehalt', tick: 'davor', range: `${short(ds[0])} bis ${short(iso(day(st[0]) - 1))}`, partial: true });
-        return out;
-      }
-    }
-    const out = [], last = end.slice(0, 7);
-    for (let k = ds[0].slice(0, 7); k <= last; k = addMonth(k + '-01', 1).slice(0, 7)) {
-      const to = addMonth(k + '-01', 1), m = MON[+k.slice(5) - 1], running = k === today.slice(0, 7);
-      out.push({ id: k, from: k + '-01', to, name: `${m} ${k.slice(0, 4)}`, tick: m.slice(0, 3), range: running ? `läuft, Stand ${short(end)}` : `${short(k + '-01')} bis ${short(iso(day(to) - 1))}`, running });
+    const ds = V.map(t => t.d).sort(), end = ds[ds.length - 1], my = mode !== 'cal', ks = my ? V.map(t => t.mo).sort() : ds.map(d => d.slice(0, 7)), out = [], pay = {};
+    if (my) V.filter(isPay).sort((a, b) => a.a - b.a).forEach(t => { pay[t.mo] = t.d; });
+    const start = ks[0] < from ? from : ks[0];
+    for (let k = start; k <= ks[ks.length - 1]; k = shift(k, 1)) {
+      const to = addMonth(k + '-01', 1), m = MON[+k.slice(5) - 1], ahead = k > end.slice(0, 7), running = ahead || k === today.slice(0, 7), partial = my && k === start && !pay[k] && Object.keys(pay).length > 0, g = pay[k] ? `Gehalt vom ${short(pay[k])}` : '';
+      out.push({ id: k, my, from: k + '-01', to, name: `${m} ${k.slice(0, 4)}`, tick: m.slice(0, 3), running, ahead, partial, range: ahead ? `${g || 'schon zugeordnet'}, beginnt erst` : running ? `läuft, Stand ${short(end)}` : partial ? 'Startmonat, noch ohne Gehalt' : my && g ? g : `${short(k + '-01')} bis ${short(iso(day(to) - 1))}` });
     }
     return out;
   }
-  const inside = (l, p) => l.filter(t => t.d >= p.from && (!p.to || t.d < p.to));
+  const inside = (l, p) => p.my ? l.filter(t => t.mo === p.id || p.partial && t.mo < p.id) : l.filter(t => t.d >= p.from && t.d < p.to);
   const complete = P => P.filter(p => !p.running && !p.partial);
 
   // Durchschnitt der vollständigen Zeiträume, ohne den gerade betrachteten.
@@ -75,7 +82,7 @@ const Stats = (() => {
 
   // Aufgelaufene Ausgaben je Tag seit Beginn des Zeitraums.
   function pace(l, p, until) {
-    const len = Math.min(31, day(p.to || until) - day(p.from) + (p.to ? 0 : 1)), r = Array(Math.max(1, len)).fill(0);
+    const stop = p.running && until < p.to ? day(until) + 1 : day(p.to), len = Math.max(1, Math.min(31, stop - day(p.from))), r = Array(len).fill(0);
     l.forEach(t => { const i = Math.min(len - 1, Math.max(0, day(t.d) - day(p.from))); r[i] -= t.a; });
     for (let i = 1; i < r.length; i++) r[i] += r[i - 1];
     return r;
