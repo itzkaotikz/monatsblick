@@ -122,6 +122,8 @@ const Core = (() => {
     if (/etf.?sparplan|broker sparplan/.test(all)) return { c: 'inv' };
     if (/paypal/i.test(n) && a < 0) return { c: 'essen' };
     const to = targetOf(`${n} ${p}`);
+    // Scalable: Sparpläne sind Investment, alles andere geht aufs Tagesgeld oder kommt von dort.
+    if (to === 'Scalable' && k !== to) return { c: /sparplan/.test(all) ? 'inv' : 'um' };
     if (to && to !== k) return { c: 'um', to };
     if (/kreditkartenabrechnung|umbuchung|übertrag/.test(all)) return { c: 'um' };
     if (a > 0 && /lohn|gehalt|bezüge|bezuege|salary|entgelt/.test(all)) return { c: 'inc' };
